@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sea Drone — Dijkstra vs A* Search Demo</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,sans-serif;background:#f5f5f0;color:#1a1a1a;padding:24px}
+  h1{font-size:20px;font-weight:600;margin-bottom:4px;color:#1a1a1a}
+  .subtitle{font-size:13px;color:#666;margin-bottom:20px}
+  .tabs{display:flex;gap:8px;margin-bottom:16px}
+  .tab{padding:7px 20px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#555;cursor:pointer;font-size:13px;font-weight:500;transition:all .15s}
+  .tab.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+  .grid-wrap{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+  canvas{border:1px solid #ddd;border-radius:8px;display:block;background:#fff}
+  .side{flex:1;min-width:220px;max-width:360px}
+  .legend{display:flex;flex-direction:column;gap:7px;margin-bottom:16px}
+  .leg-row{display:flex;align-items:center;gap:8px;font-size:12px;color:#555}
+  .leg-sq{width:14px;height:14px;border-radius:3px;flex-shrink:0;border:1px solid rgba(0,0,0,0.1)}
+  .controls{display:flex;flex-direction:column;gap:10px}
+  .btn-row{display:flex;gap:8px}
+  button{padding:7px 16px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#1a1a1a;cursor:pointer;font-size:13px;font-weight:500;transition:all .15s}
+  button:hover{background:#f0f0ec}
+  button:disabled{opacity:.35;cursor:default}
+  .step-info{font-size:13px;color:#555;min-height:52px;line-height:1.6;padding:10px 12px;background:#fff;border-radius:8px;border:1px solid #e0e0e0}
+  .step-info strong{color:#1a1a1a;font-weight:600}
+  .stats{display:flex;gap:10px}
+  .stat{flex:1;padding:10px;background:#fff;border-radius:8px;border:1px solid #e0e0e0;text-align:center}
+  .stat-val{font-size:20px;font-weight:600;color:#1a1a1a}
+  .stat-lbl{font-size:11px;color:#888;margin-top:2px}
+  .formula{font-size:12px;padding:10px 12px;background:#fff;border-radius:8px;border:1px solid #e0e0e0;color:#555;line-height:1.8}
+  .formula strong{color:#1a1a1a;font-weight:600}
+  .footer{margin-top:24px;font-size:12px;color:#999;border-top:1px solid #e0e0e0;padding-top:12px}
+</style>
+</head>
+<body>
+<h1>Sea Drone — Dijkstra vs A* Search Demonstration</h1>
+<p class="subtitle">Part 3: Algorithmic Core — Autonomous Turku Archipelago Navigation | Introduction to AI</p>
+
+<div class="tabs">
+  <button class="tab active" onclick="switchTab('dijkstra')">Dijkstra</button>
+  <button class="tab" onclick="switchTab('astar')">A* Search</button>
+</div>
+
+<div class="grid-wrap">
+  <canvas id="gc" width="300" height="300"></canvas>
+  <div class="side">
+    <div class="legend">
+      <div class="leg-row"><div class="leg-sq" style="background:#3B8BD4"></div>Start — drone position</div>
+      <div class="leg-row"><div class="leg-sq" style="background:#F2A623"></div>Goal — waypoint</div>
+      <div class="leg-row"><div class="leg-sq" style="background:#4a4a4a"></div>Island (impassable obstacle)</div>
+      <div class="leg-row"><div class="leg-sq" style="background:#5DCAA5;opacity:.8"></div>Explored / visited cells</div>
+      <div class="leg-row"><div class="leg-sq" style="background:#FAC775"></div>Frontier (in priority queue)</div>
+      <div class="leg-row"><div class="leg-sq" style="background:#E24B4A;opacity:.85"></div>Final optimal path</div>
+    </div>
+    <div class="controls">
+      <div class="btn-row">
+        <button id="btnReset" onclick="reset()">↺ Reset</button>
+        <button id="btnStep" onclick="step()">Step →</button>
+        <button id="btnAuto" onclick="toggleAuto()">▶ Auto play</button>
+      </div>
+      <div class="step-info" id="info">Press <strong>Step →</strong> to begin. The drone navigates from the bottom-left coast to the top-right waypoint.</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-val" id="sExplored">0</div><div class="stat-lbl">Cells explored</div></div>
+        <div class="stat"><div class="stat-val" id="sQueue">1</div><div class="stat-lbl">In queue</div></div>
+        <div class="stat"><div class="stat-val" id="sPathLen">—</div><div class="stat-lbl">Path cost</div></div>
+      </div>
+      <div class="formula" id="formula">
+        <strong>Dijkstra — f(n) = g(n)</strong><br>
+        g(n) = cumulative cost from start<br>
+        No heuristic — explores all directions equally.<br>
+        Cardinal move = 1.0 &nbsp;|&nbsp; Diagonal = √2 ≈ 1.414
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="footer">
+  Turku University of Applied Sciences &nbsp;|&nbsp; Introduction to AI &nbsp;|&nbsp;
+  Presented by Md Limon Sarker — The Algorithmic Logician (Student 3)
+</div>
+
+<script>
+const CELL=30,COLS=10,ROWS=10;
+const canvas=document.getElementById('gc');
+const ctx=canvas.getContext('2d');
+const ISLAND=1,WATER=0;
+const grid=[
+  [0,0,0,0,1,0,0,0,0,0],
+  [0,0,1,0,1,0,0,1,0,0],
+  [0,0,1,0,0,0,0,1,0,0],
+  [0,0,0,0,0,1,0,0,0,0],
+  [0,1,1,1,0,1,0,0,0,0],
+  [0,0,0,0,0,0,0,1,1,0],
+  [0,0,1,0,0,0,0,0,1,0],
+  [0,0,1,0,1,1,0,0,0,0],
+  [0,0,0,0,0,0,0,1,0,0],
+  [0,0,0,0,0,0,0,0,0,0]
+];
+const START={r:9,c:0},GOAL={r:0,c:9};
+let mode='dijkstra';
+let explored,frontier,visited,parent,gCost,path,done,autoTimer;
+
+function key(r,c){return r+','+c}
+function neighbors(r,c){
+  return [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]
+    .map(([dr,dc])=>[r+dr,c+dc])
+    .filter(([nr,nc])=>nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&grid[nr][nc]===WATER);
+}
+function moveCost(r1,c1,r2,c2){return Math.abs(r1-r2)===1&&Math.abs(c1-c2)===1?1.414:1.0}
+function heuristic(r,c){const dx=Math.abs(c-GOAL.c),dy=Math.abs(r-GOAL.r);return Math.max(dx,dy)+(Math.SQRT2-1)*Math.min(dx,dy)}
+
+function reset(){
+  clearInterval(autoTimer);autoTimer=null;
+  document.getElementById('btnAuto').textContent='▶ Auto play';
+  explored=new Set();visited=new Set();parent={};gCost={};path=[];done=false;
+  const sk=key(START.r,START.c);
+  gCost[sk]=0;
+  frontier=[{r:START.r,c:START.c,f:mode==='astar'?heuristic(START.r,START.c):0,g:0}];
+  document.getElementById('info').innerHTML='Press <strong>Step →</strong> to begin. The drone starts at the bottom-left coast (S) and must reach the top-right waypoint (G).';
+  document.getElementById('sExplored').textContent='0';
+  document.getElementById('sQueue').textContent='1';
+  document.getElementById('sPathLen').textContent='—';
+  document.getElementById('btnStep').disabled=false;
+  document.getElementById('btnAuto').disabled=false;
+  draw();
+}
+
+function step(){
+  if(done||frontier.length===0)return;
+  frontier.sort((a,b)=>a.f-b.f);
+  const cur=frontier.shift();
+  const ck=key(cur.r,cur.c);
+  if(visited.has(ck))return;
+  visited.add(ck);explored.add(ck);
+  if(cur.r===GOAL.r&&cur.c===GOAL.c){
+    done=true;buildPath();
+    const cost=gCost[key(GOAL.r,GOAL.c)];
+    document.getElementById('info').innerHTML=`<strong>Goal reached!</strong> Final path cost: <strong>${cost.toFixed(2)}</strong>. ${mode==='dijkstra'?'Dijkstra explored <strong>'+explored.size+'</strong> cells.':'A* explored only <strong>'+explored.size+'</strong> cells — far fewer than Dijkstra!'} Red cells show the optimal route.`;
+    document.getElementById('sPathLen').textContent=cost.toFixed(1);
+    document.getElementById('btnStep').disabled=true;
+    clearInterval(autoTimer);autoTimer=null;
+    document.getElementById('btnAuto').textContent='▶ Auto play';
+    document.getElementById('btnAuto').disabled=true;
+    draw();return;
+  }
+  const nbrs=neighbors(cur.r,cur.c);
+  let added=0;
+  for(const [nr,nc] of nbrs){
+    const nk=key(nr,nc);
+    if(visited.has(nk))continue;
+    const newG=(gCost[ck]||0)+moveCost(cur.r,cur.c,nr,nc);
+    if(gCost[nk]===undefined||newG<gCost[nk]){
+      gCost[nk]=newG;parent[nk]=ck;
+      const h=mode==='astar'?heuristic(nr,nc):0;
+      frontier.push({r:nr,c:nc,f:newG+h,g:newG});
+      added++;
+    }
+  }
+  const gv=(gCost[ck]||0).toFixed(2);
+  if(mode==='dijkstra'){
+    document.getElementById('info').innerHTML=`Expanding cell <strong>(${cur.r},${cur.c})</strong> — cumulative cost g = <strong>${gv}</strong>. Added <strong>${added}</strong> neighbor(s) to queue.`;
+  } else {
+    const h=heuristic(cur.r,cur.c).toFixed(2);
+    const f=(parseFloat(gv)+parseFloat(h)).toFixed(2);
+    document.getElementById('info').innerHTML=`Expanding <strong>(${cur.r},${cur.c})</strong> — g = ${gv}, h = ${h}, f = <strong>${f}</strong>. Added <strong>${added}</strong> neighbor(s) toward the goal.`;
+  }
+  document.getElementById('sExplored').textContent=explored.size;
+  document.getElementById('sQueue').textContent=frontier.length;
+  draw();
+}
+
+function buildPath(){
+  path=[];
+  let ck=key(GOAL.r,GOAL.c);
+  while(ck&&parent[ck]){path.push(ck);ck=parent[ck];}
+  path.push(key(START.r,START.c));
+}
+
+function toggleAuto(){
+  if(autoTimer){
+    clearInterval(autoTimer);autoTimer=null;
+    document.getElementById('btnAuto').textContent='▶ Auto play';
+  } else {
+    document.getElementById('btnAuto').textContent='⏸ Pause';
+    autoTimer=setInterval(()=>{if(done){clearInterval(autoTimer);autoTimer=null;document.getElementById('btnAuto').textContent='▶ Auto play';}else step();},220);
+  }
+}
+
+function switchTab(m){
+  mode=m;
+  document.querySelectorAll('.tab').forEach(t=>{
+    t.classList.toggle('active',(m==='dijkstra'&&t.textContent.includes('Dijkstra'))||(m==='astar'&&t.textContent.includes('A*')));
+  });
+  if(mode==='dijkstra'){
+    document.getElementById('formula').innerHTML='<strong>Dijkstra — f(n) = g(n)</strong><br>g(n) = cumulative cost from start<br>No heuristic — explores all directions equally.<br>Cardinal move = 1.0 &nbsp;|&nbsp; Diagonal = √2 ≈ 1.414';
+  } else {
+    document.getElementById('formula').innerHTML='<strong>A* — f(n) = g(n) + h(n)</strong><br>g(n) = cost so far &nbsp;|&nbsp; h(n) = Octile distance to goal<br>Heuristic guides search directly toward waypoint.<br>h is admissible → optimal path guaranteed';
+  }
+  reset();
+}
+
+function draw(){
+  ctx.clearRect(0,0,300,300);
+  const pathSet=new Set(path);
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const x=c*CELL,y=r*CELL,k=key(r,c);
+      ctx.globalAlpha=1;
+      if(grid[r][c]===ISLAND){
+        ctx.fillStyle='#4a4a4a';
+        ctx.fillRect(x+1,y+1,CELL-2,CELL-2);
+        continue;
+      }
+      if(r===START.r&&c===START.c){ctx.fillStyle='#3B8BD4';}
+      else if(r===GOAL.r&&c===GOAL.c){ctx.fillStyle='#F2A623';}
+      else if(pathSet.has(k)){ctx.fillStyle='#E24B4A';ctx.globalAlpha=0.85;}
+      else if(explored.has(k)){ctx.fillStyle='#5DCAA5';ctx.globalAlpha=0.6;}
+      else if(frontier.some(f=>key(f.r,f.c)===k)){ctx.fillStyle='#FAC775';ctx.globalAlpha=0.8;}
+      else{ctx.fillStyle='#e8edf2';ctx.globalAlpha=0.45;}
+      ctx.fillRect(x+1,y+1,CELL-2,CELL-2);
+      ctx.globalAlpha=1;
+      ctx.strokeStyle='rgba(0,0,0,0.08)';
+      ctx.strokeRect(x+0.5,y+0.5,CELL,CELL);
+    }
+  }
+  ctx.font='bold 11px system-ui,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#fff';
+  ctx.fillText('S',START.c*CELL+CELL/2,START.r*CELL+CELL/2);
+  ctx.fillStyle='#3d2a00';
+  ctx.fillText('G',GOAL.c*CELL+CELL/2,GOAL.r*CELL+CELL/2);
+}
+
+reset();
+</script>
+</body>
+</html>
